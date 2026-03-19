@@ -465,11 +465,12 @@ kubectl --context kind-managed-cluster-2 get priorityclass
 ---
 
 
-# 🚀 8. Use Case 4 — Hub-delivered Workload Demo
+
+# 🚀 8. Use Case 4 — Hub-delivered Workload
 
 ## 📘 What it does
 
-Demonstrates how the hub can deliver a workload (e.g., an nginx app) to all managed clusters using OCM Placement and manifest resources.
+Demonstrates how the hub can deliver a workload (e.g., an nginx app) to all **prod** clusters using OCM Placement and manifest resources. The deployment is managed from the `env-prod` namespace on the hub, targeting all clusters in the `prod-placement`.
 
 ---
 
@@ -491,85 +492,43 @@ sequenceDiagram
 
 ## 🧪 Demo Steps
 
-### 1. Create a namespace for the workload (on the hub)
+### Create a ManifestWork in `env-prod` to deploy nginx to clusters in `prod-placement`
 
 ```bash
-kubectl --context kind-hub create namespace demo-nginx
-```
-
-### 2. Create a Placement to select all managed clusters
-
-```bash
-kubectl --context kind-hub -n demo-nginx apply -f - <<EOF
-apiVersion: cluster.open-cluster-management.io/v1alpha1
-kind: Placement
+clusteradm --context kind-hub create work nginx-work --placement env-prod/prod-placement -f <(cat <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
 metadata:
-  name: all-clusters
+  name: nginx
+  namespace: default
 spec:
-  numberOfClusters: 0 # 0 means all clusters
-EOF
-```
-
-### 3. Create a ManifestWork to deploy nginx to all selected clusters
-
-```bash
-kubectl --context kind-hub -n demo-nginx apply -f - <<EOF
-apiVersion: work.open-cluster-management.io/v1
-kind: ManifestWork
-metadata:
-  name: nginx-demo
-spec:
-  workload:
-    manifests:
-      - apiVersion: apps/v1
-        kind: Deployment
-        metadata:
-          name: nginx
-          namespace: default
-        spec:
-          replicas: 1
-          selector:
-            matchLabels:
-              app: nginx
-          template:
-            metadata:
-              labels:
-                app: nginx
-            spec:
-              containers:
-                - name: nginx
-                  image: nginx:latest
-                  ports:
-                    - containerPort: 80
-      - apiVersion: v1
-        kind: Service
-        metadata:
-          name: nginx
-          namespace: default
-        spec:
-          selector:
-            app: nginx
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:stable
           ports:
-            - protocol: TCP
-              port: 80
-              targetPort: 80
+            - containerPort: 80
 EOF
+)
 ```
 
----
-
-## 🔍 Verify
+### 🔍 Verify
 
 ```bash
-kubectl --context kind-managed-cluster-1 -n default get deploy,svc
+# Check the ManifestWork status on the hub
+# Note: The work will be propagated to the managed clusters selected by prod-placement, which should be managed-cluster-2 in this demo.
+kubectl --context kind-hub get manifestworks -A
+# Check nginx deployment and service on all prod clusters (e.g., managed-cluster-2)
 kubectl --context kind-managed-cluster-2 -n default get deploy,svc
 ```
-
----
-
-## 🎯 Expected Result
-
-* An nginx Deployment and Service are created in the default namespace on all managed clusters.
 
 ---
 
