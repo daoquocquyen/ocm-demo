@@ -1,15 +1,17 @@
-# 🚀 OCM Demo: Multi-Cluster Control, Policy, and GitOps
+# 🚀 OCM Demo: Multi-Cluster Management, Policy, and Workload Delivery
 
 ---
 
 # 🎯 1. Introduction
 
-This demo introduces **Open Cluster Management (OCM)** through three progressive layers:
+**Open Cluster Management (OCM)** is an open-source project that provides centralized management, governance, and workload delivery for multiple Kubernetes clusters. OCM enables organizations to:
 
-1. **OCM Core** – Multi-cluster control plane
-2. **OCM Policy Framework** – Governance & compliance
-3. **OCM + Argo CD** – GitOps-based cluster configuration
+- Register and control clusters from a single hub
+- Enforce policies and compliance across environments
+- Select target clusters for workloads using flexible placement
+- Automate application and resource delivery to managed clusters
 
+> **Note:** ACM = OCM + UI, cluster provisioning and advanced enterprise features
 ---
 
 ## 🧠 Learning Objectives
@@ -19,7 +21,7 @@ By the end of this demo, you will understand:
 * How clusters register and are managed centrally
 * How OCM selects clusters using Placement
 * How policies enforce compliance across clusters
-* How GitOps delivers cluster-level configuration
+* How the hub delivers workloads to managed clusters
 
 ---
 
@@ -28,27 +30,34 @@ By the end of this demo, you will understand:
 This diagram shows the main components and communication paths.
 
 ```mermaid
-graph TB
+flowchart LR
+    %% Hub
     subgraph HUB["Hub Cluster"]
         OCM["OCM Control Plane"]
         POLICY["Policy Framework"]
-        ARGO["Argo CD"]
+        WORK["Workload Delivery"]
     end
 
-    subgraph MANAGED["Managed Cluster"]
-        KLUSTERLET["OCM Agent (Klusterlet)"]
-        ARGOAGENT["Argo CD Agent"]
-        RES["Cluster Resources"]
+    %% Managed clusters
+    subgraph MC1["Managed Cluster 1"]
+        AGENT1["Klusterlet Agent"]
+        RES1["Cluster Resources"]
     end
 
-    GIT["Git Repository"]
+    subgraph MC2["Managed Cluster 2"]
+        AGENT2["Klusterlet Agent"]
+        RES2["Cluster Resources"]
+    end
 
-    GIT --> ARGO
-    OCM <--> KLUSTERLET
+    %% Connections
+    OCM <--> AGENT1
+    OCM <--> AGENT2
+
     POLICY --> OCM
-    ARGO --> ARGOAGENT
-    KLUSTERLET --> RES
-    ARGOAGENT --> RES
+    WORK --> OCM
+
+    AGENT1 --> RES1
+    AGENT2 --> RES2
 ```
 
 ---
@@ -67,9 +76,15 @@ graph TB
 
 ## Install tools
 
+### Docker (24.0.7)
+
 ```bash
 sudo apt update
-sudo apt install -y curl wget git docker.io
+sudo apt install -y ca-certificates curl gnupg lsb-release
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt update
+sudo apt install -y docker-ce=5:24.0.7~ubuntu.24.04.1 docker-ce-cli=5:24.0.7~ubuntu.24.04.1 containerd.io
 sudo usermod -aG docker $USER
 newgrp docker
 ```
@@ -228,7 +243,7 @@ This use case demonstrates how OCM organizes clusters into logical groups (Clust
 **ClusterSet**: A logical grouping of managed clusters, used to organize clusters by environment (e.g., dev, prod) or purpose.
 
 **Namespace**: An access control boundary in Kubernetes, representing a team, environment, or application. Namespaces are bound to ClusterSets to control which clusters they can access.
-Namespaces are also the place where you configure the work (such as policies or GitOps resources) to be synchronized to managed clusters.
+Namespaces are also the place where you configure the work (such as policies or workload resources) to be synchronized to managed clusters.
 
 **Placement**: A resource that selects clusters from a ClusterSet based on criteria, determining where workloads or policies are applied.
 
@@ -362,7 +377,7 @@ sequenceDiagram
     participant Agent as Policy Agent
 
     Admin->>Hub: Create Policy resource
-    Admin->>Hub: Create Placement & PlacementBinding
+    Admin->>Hub: Create Policy - Placement Binding
     Hub->>PolicyCtrl: Propagate Policy to selected clusters
     PolicyCtrl->>Managed: Send Policy resource
     Managed->>Agent: Evaluate & enforce policy
@@ -449,69 +464,96 @@ kubectl --context kind-managed-cluster-2 get priorityclass
 
 ---
 
-# 🚀 8. Use Case 4 — OCM + Argo CD (GitOps)
+
+# 🚀 8. Use Case 4 — Hub-delivered Workload Demo
 
 ## 📘 What it does
 
-Delivers cluster-level configuration using GitOps.
-
-* OCM → decides **where**
-* Argo CD → decides **what**
+Demonstrates how the hub can deliver a workload (e.g., an nginx app) to all managed clusters using OCM Placement and manifest resources.
 
 ---
 
 ## 🔄 Flow
 
 ```mermaid
-flowchart TD
-    Git --> Argo --> Placement --> Agent --> Cluster
+sequenceDiagram
+    participant Admin as Cluster Admin
+    participant Hub as Hub Cluster
+    participant Managed as Managed Cluster
+
+    Admin->>Hub: Create Namespace, Placement, ManifestWork
+    Hub->>Managed: Propagate ManifestWork to selected clusters
+    Managed->>Managed: Deploy nginx app
+    Managed->>Hub: Report status
 ```
 
 ---
 
 ## 🧪 Demo Steps
 
-### Install add-on
+### 1. Create a namespace for the workload (on the hub)
 
 ```bash
-clusteradm install hub-addon --names argocd-agent
+kubectl --context kind-hub create namespace demo-nginx
 ```
 
----
+### 2. Create a Placement to select all managed clusters
 
-### GitOpsCluster
-
-```yaml
-apiVersion: apps.open-cluster-management.io/v1alpha1
-kind: GitOpsCluster
+```bash
+kubectl --context kind-hub -n demo-nginx apply -f - <<EOF
+apiVersion: cluster.open-cluster-management.io/v1alpha1
+kind: Placement
 metadata:
-  name: demo-gitops
-  namespace: default
+  name: all-clusters
 spec:
-  argoServer:
-    cluster: local-cluster
-  placementRef:
-    kind: Placement
-    name: demo-placement
+  numberOfClusters: 0 # 0 means all clusters
+EOF
 ```
+
+### 3. Create a ManifestWork to deploy nginx to all selected clusters
 
 ```bash
-kubectl apply -f gitopscluster.yaml
-```
-
----
-
-### Example Git Config (RBAC)
-
-```yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kubectl --context kind-hub -n demo-nginx apply -f - <<EOF
+apiVersion: work.open-cluster-management.io/v1
+kind: ManifestWork
 metadata:
-  name: platform-readonly
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
+  name: nginx-demo
+spec:
+  workload:
+    manifests:
+      - apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: nginx
+          namespace: default
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app: nginx
+          template:
+            metadata:
+              labels:
+                app: nginx
+            spec:
+              containers:
+                - name: nginx
+                  image: nginx:latest
+                  ports:
+                    - containerPort: 80
+      - apiVersion: v1
+        kind: Service
+        metadata:
+          name: nginx
+          namespace: default
+        spec:
+          selector:
+            app: nginx
+          ports:
+            - protocol: TCP
+              port: 80
+              targetPort: 80
+EOF
 ```
 
 ---
@@ -519,14 +561,15 @@ rules:
 ## 🔍 Verify
 
 ```bash
-kubectl --context kind-managed-cluster-1 get clusterrole
+kubectl --context kind-managed-cluster-1 -n default get deploy,svc
+kubectl --context kind-managed-cluster-2 -n default get deploy,svc
 ```
 
 ---
 
 ## 🎯 Expected Result
 
-* ClusterRole created on managed cluster via GitOps
+* An nginx Deployment and Service are created in the default namespace on all managed clusters.
 
 ---
 
@@ -537,31 +580,17 @@ kubectl --context kind-managed-cluster-1 get clusterrole
 | OCM Core  | Cluster management |
 | Placement | Target clusters    |
 | Policy    | Governance         |
-| Argo CD   | GitOps delivery    |
+| Workload  | App delivery       |
 
+> OCM = **control plane**
+> Policy = **guardrails**
+> Workload = **delivery engine**
 ---
 
-# 🚀 10. Next Steps
-
-* Add more clusters
-* Add policy engine (Kyverno / Gatekeeper)
-* Expand GitOps repo
-* Integrate identity provider
-
----
-
-# 🧹 11. Cleanup
+# 🧹 10. Cleanup
 
 ```bash
 kind delete cluster --name hub
 kind delete cluster --name managed-cluster-1
 kind delete cluster --name managed-cluster-2
 ```
-
----
-
-# 🎯 Final Message
-
-> OCM = **control plane**
-> Policy = **guardrails**
-> Argo CD = **delivery engine**
