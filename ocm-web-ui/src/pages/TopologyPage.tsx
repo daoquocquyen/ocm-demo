@@ -4,47 +4,13 @@ import { useMemo, useState } from 'react'
 import { DataState } from '../components/DataState'
 import { PageHeader } from '../components/PageHeader'
 import { useOcmData } from '../hooks/useOcmData'
-import { getClusterSetName } from '../lib/format'
 import {
-  getPlacementBindingPlacementName,
-  getPlacementBindingSubjects,
-  getPlacementDecisionClusters,
-  isRootPolicy,
-} from '../lib/policy'
-
-type GraphTone =
-  | 'hub'
-  | 'group'
-  | 'namespace'
-  | 'binding'
-  | 'placement'
-  | 'cluster'
-  | 'policy'
-  | 'work'
-
-interface GraphNode {
-  id: string
-  title: string
-  kindLabel: string
-  column: number
-  row: number
-  tone: GraphTone
-}
-
-interface GraphEdge {
-  from: string
-  to: string
-}
-
-interface GraphSpec {
-  title: string
-  subtitle: string
-  nodes: GraphNode[]
-  edges: GraphEdge[]
-  viewBox: string
-  minWidth: number
-  height: number
-}
+  buildFleetGraph,
+  buildPolicyGraph,
+  buildWorkloadGraph,
+  type GraphSpec,
+  type GraphTone,
+} from '../lib/topology'
 
 const NODE_WIDTH = 220
 const NODE_HEIGHT = 88
@@ -95,301 +61,25 @@ const legendItems: Array<{ tone: GraphTone; label: string }> = [
   { tone: 'work', label: 'ManifestWork' },
 ]
 
-function buildGraph(nodes: GraphNode[], edges: GraphEdge[], width: number, height: number): GraphSpec {
-  const dedupedEdges = Array.from(
-    new Map(edges.map((edge) => [`${edge.from}->${edge.to}`, edge])).values(),
-  )
-
-  return {
-    title: '',
-    subtitle: '',
-    nodes,
-    edges: dedupedEdges,
-    viewBox: `0 0 ${width} ${height}`,
-    minWidth: width,
-    height,
-  }
-}
-
 export function TopologyPage() {
   const { data, isLoading, error } = useOcmData()
-  const [activeView, setActiveView] = useState<'fleet' | 'governance'>('fleet')
+  const [activeView, setActiveView] = useState<'fleet' | 'policy' | 'workload'>('fleet')
 
   if (isLoading || error || !data) {
     return <DataState isLoading={isLoading} error={error} />
   }
 
-  const rootPolicies = data.policies.filter(isRootPolicy)
+  const fleetGraph = useMemo(() => buildFleetGraph(data), [data])
+  const policyGraph = useMemo(() => buildPolicyGraph(data), [data])
+  const workloadGraph = useMemo(() => buildWorkloadGraph(data), [data])
 
-  const fleetGraph = useMemo(() => {
-    const clusterSetNodes = data.managedClusterSets.map<GraphNode>((resource, index) => ({
-      id: `clusterset:${resource.metadata.name}`,
-      title: resource.metadata.name,
-      kindLabel: 'ClusterSet',
-      column: 1,
-      row: index,
-      tone: 'group',
-    }))
+  const graph: GraphSpec =
+    activeView === 'fleet'
+      ? fleetGraph
+      : activeView === 'policy'
+        ? policyGraph
+        : workloadGraph
 
-    const clusterNodes = data.managedClusters.map<GraphNode>((resource, index) => ({
-      id: `cluster:${resource.metadata.name}`,
-      title: resource.metadata.name,
-      kindLabel: 'ManagedCluster',
-      column: 2,
-      row: index,
-      tone: 'cluster',
-    }))
-
-    const nodes: GraphNode[] = [
-      {
-        id: 'hub',
-        title: 'kind-hub',
-        kindLabel: 'Hub',
-        column: 0,
-        row: 0,
-        tone: 'hub',
-      },
-      ...clusterSetNodes,
-      ...clusterNodes,
-    ]
-
-    const edges: GraphEdge[] = []
-
-    clusterSetNodes.forEach((node) => {
-      edges.push({ from: 'hub', to: node.id })
-    })
-
-    data.managedClusters.forEach((cluster) => {
-      const clusterSet = getClusterSetName(cluster)
-      if (clusterSet !== 'unassigned') {
-        edges.push({
-          from: `clusterset:${clusterSet}`,
-          to: `cluster:${cluster.metadata.name}`,
-        })
-      }
-    })
-
-    const graph = buildGraph(nodes, edges, 980, 560)
-    graph.title = 'Fleet topology'
-    graph.subtitle = 'How the hub organizes ClusterSets and assigns managed clusters.'
-    return graph
-  }, [data.managedClusterSets, data.managedClusters])
-
-  const governanceGraph = useMemo(() => {
-    const namespaces = [...new Set([
-      ...data.managedClusterSetBindings.map((resource) => resource.metadata.namespace).filter(Boolean),
-      ...data.placements.map((resource) => resource.metadata.namespace).filter(Boolean),
-      ...data.placementBindings.map((resource) => resource.metadata.namespace).filter(Boolean),
-      ...rootPolicies.map((resource) => resource.metadata.namespace).filter(Boolean),
-      ...data.manifestWorks.map((resource) => resource.metadata.namespace).filter(Boolean),
-    ])] as string[]
-
-    const namespaceNodes = namespaces.map<GraphNode>((namespace, index) => ({
-      id: `namespace:${namespace}`,
-      title: namespace,
-      kindLabel: 'Namespace',
-      column: 0,
-      row: index,
-      tone: 'namespace',
-    }))
-
-    const clusterSetNodes = [...new Set(
-      data.managedClusterSetBindings
-        .map((binding) => String(binding.spec?.clusterSet ?? ''))
-        .filter(Boolean),
-    )].map<GraphNode>((clusterSet, index) => ({
-      id: `clusterset:${clusterSet}`,
-      title: clusterSet,
-      kindLabel: 'Bound ClusterSet',
-      column: 1,
-      row: index,
-      tone: 'group',
-    }))
-
-    const bindingNodes = data.placementBindings.map<GraphNode>((resource, index) => ({
-      id: `binding:${resource.metadata.namespace}/${resource.metadata.name}`,
-      title: resource.metadata.name,
-      kindLabel: 'PlacementBinding',
-      column: 2,
-      row: index,
-      tone: 'binding',
-    }))
-
-    const placementNodes = data.placements.map<GraphNode>((resource, index) => ({
-      id: `placement:${resource.metadata.namespace}/${resource.metadata.name}`,
-      title: `${resource.metadata.namespace}/${resource.metadata.name}`,
-      kindLabel: 'Placement',
-      column: 3,
-      row: index,
-      tone: 'placement',
-    }))
-
-    const policyNodes = rootPolicies.map<GraphNode>((resource, index) => ({
-      id: `policy:${resource.metadata.namespace}/${resource.metadata.name}`,
-      title: `${resource.metadata.namespace}/${resource.metadata.name}`,
-      kindLabel: 'Policy',
-      column: 4,
-      row: index,
-      tone: 'policy',
-    }))
-
-    const clusterNodes = data.managedClusters.map<GraphNode>((resource, index) => ({
-      id: `cluster:${resource.metadata.name}`,
-      title: resource.metadata.name,
-      kindLabel: 'ManagedCluster',
-      column: 5,
-      row: index,
-      tone: 'cluster',
-    }))
-
-    const workNodes = data.manifestWorks.slice(0, 10).map<GraphNode>((resource, index) => ({
-      id: `work:${resource.metadata.namespace}/${resource.metadata.name}`,
-      title: resource.metadata.name,
-      kindLabel: 'ManifestWork',
-      column: 6,
-      row: index,
-      tone: 'work',
-    }))
-
-    const nodes: GraphNode[] = [
-      ...namespaceNodes,
-      ...clusterSetNodes,
-      ...bindingNodes,
-      ...placementNodes,
-      ...policyNodes,
-      ...clusterNodes,
-      ...workNodes,
-    ]
-
-    const edges: GraphEdge[] = []
-
-    data.managedClusterSetBindings.forEach((binding) => {
-      const namespace = binding.metadata.namespace
-      const clusterSet = String(binding.spec?.clusterSet ?? '')
-
-      if (namespace && clusterSet) {
-        edges.push({
-          from: `namespace:${namespace}`,
-          to: `clusterset:${clusterSet}`,
-        })
-      }
-    })
-
-    data.placementBindings.forEach((binding) => {
-      const namespace = binding.metadata.namespace
-      const bindingName = binding.metadata.name
-      const placementName = getPlacementBindingPlacementName(binding)
-      const subjects = getPlacementBindingSubjects(binding)
-
-      if (!namespace || !bindingName) {
-        return
-      }
-
-      edges.push({
-        from: `namespace:${namespace}`,
-        to: `binding:${namespace}/${bindingName}`,
-      })
-
-      if (placementName) {
-        edges.push({
-          from: `binding:${namespace}/${bindingName}`,
-          to: `placement:${namespace}/${placementName}`,
-        })
-      }
-
-      subjects.forEach((subjectName) => {
-        if (
-          rootPolicies.some(
-            (policy) =>
-              policy.metadata.namespace === namespace && policy.metadata.name === subjectName,
-          )
-        ) {
-          edges.push({
-            from: `binding:${namespace}/${bindingName}`,
-            to: `policy:${namespace}/${subjectName}`,
-          })
-        }
-      })
-    })
-
-    const boundPlacementKeys = new Set(
-      data.placementBindings.flatMap((binding) => {
-        const namespace = binding.metadata.namespace
-        const placementName = getPlacementBindingPlacementName(binding)
-        return namespace && placementName ? [`${namespace}/${placementName}`] : []
-      }),
-    )
-
-    data.placements.forEach((placement) => {
-      const placementKey = `${placement.metadata.namespace}/${placement.metadata.name}`
-
-      if (!boundPlacementKeys.has(placementKey) && placement.metadata.namespace) {
-        edges.push({
-          from: `namespace:${placement.metadata.namespace}`,
-          to: `placement:${placementKey}`,
-        })
-      }
-    })
-
-    const boundPolicyKeys = new Set(
-      data.placementBindings.flatMap((binding) => {
-        const namespace = binding.metadata.namespace
-        return namespace
-          ? getPlacementBindingSubjects(binding).map((subjectName) => `${namespace}/${subjectName}`)
-          : []
-      }),
-    )
-
-    rootPolicies.forEach((policy) => {
-      const policyKey = `${policy.metadata.namespace}/${policy.metadata.name}`
-
-      if (!boundPolicyKeys.has(policyKey) && policy.metadata.namespace) {
-        edges.push({
-          from: `namespace:${policy.metadata.namespace}`,
-          to: `policy:${policyKey}`,
-        })
-      }
-    })
-
-    data.placementDecisions.forEach((decision) => {
-      const placementName =
-        decision.metadata.labels?.['cluster.open-cluster-management.io/placement'] ??
-        decision.metadata.labels?.['cluster.open-cluster-management.io/placement-name']
-
-      if (!placementName || !decision.metadata.namespace) {
-        return
-      }
-
-      getPlacementDecisionClusters(decision).forEach((clusterName) => {
-        edges.push({
-          from: `placement:${decision.metadata.namespace}/${placementName}`,
-          to: `cluster:${clusterName}`,
-        })
-      })
-    })
-
-    data.manifestWorks.slice(0, 10).forEach((work) => {
-      edges.push({
-        from: `cluster:${work.metadata.namespace}`,
-        to: `work:${work.metadata.namespace}/${work.metadata.name}`,
-      })
-    })
-
-    const graph = buildGraph(nodes, edges, 1760, 940)
-    graph.title = 'Governance topology'
-    graph.subtitle =
-      'How namespaces bind ClusterSets, attach policy/placement bindings, and reach target clusters.'
-    return graph
-  }, [
-    data.managedClusterSetBindings,
-    data.placements,
-    data.placementBindings,
-    data.managedClusters,
-    data.manifestWorks,
-    rootPolicies,
-  ])
-
-  const graph = activeView === 'fleet' ? fleetGraph : governanceGraph
   const positionMap = new Map(
     graph.nodes.map((node) => {
       const x = 80 + node.column * 240
@@ -402,7 +92,7 @@ export function TopologyPage() {
     <div className="page-stack">
       <PageHeader
         title="Topology"
-        subtitle="Two focused topology views: fleet structure and governance flow."
+        subtitle="Three focused topology views: fleet structure, policy flow, and workload delivery."
       >
         <Flex gap={{ default: 'gapSm' }}>
           <FlexItem>
@@ -415,10 +105,18 @@ export function TopologyPage() {
           </FlexItem>
           <FlexItem>
             <Button
-              variant={activeView === 'governance' ? 'primary' : 'secondary'}
-              onClick={() => setActiveView('governance')}
+              variant={activeView === 'policy' ? 'primary' : 'secondary'}
+              onClick={() => setActiveView('policy')}
             >
-              Governance View
+              Policy View
+            </Button>
+          </FlexItem>
+          <FlexItem>
+            <Button
+              variant={activeView === 'workload' ? 'primary' : 'secondary'}
+              onClick={() => setActiveView('workload')}
+            >
+              Workload View
             </Button>
           </FlexItem>
         </Flex>
