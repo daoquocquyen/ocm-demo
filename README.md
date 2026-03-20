@@ -457,6 +457,8 @@ EOF
 ```bash
 # Check policy compliant status on hub
 kubectl --context kind-hub -n env-dev get policies
+# Check policy compliant status on managed-cluster-1 (should be compliant since dev-placement selects it)
+kubectl --context kind-managed-cluster-1 get policies -A
 # Check if the PriorityClass is created on the managed-cluster-1 and not on managed-cluster-2 (since dev-placement selects only 1 cluster)
 kubectl --context kind-managed-cluster-1 get priorityclass
 kubectl --context kind-managed-cluster-2 get priorityclass
@@ -464,13 +466,11 @@ kubectl --context kind-managed-cluster-2 get priorityclass
 
 ---
 
-
-
 # 🚀 8. Use Case 4 — Hub-delivered Workload
 
 ## 📘 What it does
 
-Demonstrates how the hub can deliver a workload (e.g., an nginx app) to all **prod** clusters using OCM Placement and manifest resources. The deployment is managed from the `env-prod` namespace on the hub, targeting all clusters in the `prod-placement`.
+Demonstrates how the hub can deliver a workload (e.g., an nginx app) to all **prod** clusters using OCM Placement and manifest resources. The deployment targets to all clusters in the `prod-placement`.
 
 ---
 
@@ -482,7 +482,7 @@ sequenceDiagram
     participant Hub as Hub Cluster
     participant Managed as Managed Cluster
 
-    Admin->>Hub: Create Namespace, Placement, ManifestWork
+    Admin->>Hub: Create ManifestWork for the clusters in prod-placement
     Hub->>Managed: Propagate ManifestWork to selected clusters
     Managed->>Managed: Deploy nginx app
     Managed->>Hub: Report status
